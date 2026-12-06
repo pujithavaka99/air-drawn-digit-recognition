@@ -44,7 +44,8 @@ button.secondary{background:#555;color:white}button:disabled{opacity:.5;cursor:n
 <script>
 const video=document.getElementById('video'), canvas=document.getElementById('view'), ctx=canvas.getContext('2d');
 const statusEl=document.getElementById('status'), startBtn=document.getElementById('start'), stopBtn=document.getElementById('stop');
-const W=480,H=360, BX=90,BY=30,BS=300, PINCH=.055;\nconst layer=document.createElement('canvas');layer.width=W;layer.height=H;const lctx=layer.getContext('2d');
+const W=480,H=360, BX=90,BY=30,BS=300, PINCH=.055;
+const layer=document.createElement('canvas');layer.width=W;layer.height=H;const lctx=layer.getContext('2d');
 let stream=null,hands=null,running=false,processing=false,previous=null,drawing=false,clearFrames=0,clearLatched=false,lastSend=0;
 function status(s){statusEl.textContent=s}
 function clearCanvas(){lctx.clearRect(0,0,W,H);previous=null;drawing=false;status('Canvas cleared.')}
