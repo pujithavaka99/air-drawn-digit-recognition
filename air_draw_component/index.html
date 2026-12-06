@@ -1,0 +1,117 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:transparent;color:var(--text-color,#e8e8e8);font-family:Arial,sans-serif}
+.wrap{display:grid;grid-template-columns:minmax(0,3fr) minmax(220px,2fr);gap:16px;align-items:start}
+video{display:none}canvas{width:100%;aspect-ratio:4/3;background:#171923;border-radius:10px;display:block}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+button{border:0;border-radius:8px;padding:10px 16px;font-weight:600;cursor:pointer;background:#ff4b4b;color:white}
+button.secondary{background:#555;color:white}button:disabled{opacity:.5;cursor:not-allowed}
+.status{font-size:14px;color:var(--text-color,#aaa);margin-top:8px;min-height:20px}
+.help{line-height:1.65;font-size:15px}.help h3{margin:0 0 8px;font-size:20px}
+@media(max-width:650px){.wrap{grid-template-columns:1fr}}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+<div class="wrap">
+ <section>
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="view" width="480" height="360"></canvas>
+  <div class="controls">
+   <button id="start">Start camera</button>
+   <button id="stop" class="secondary" disabled>Stop</button>
+   <button id="clear" class="secondary">Clear canvas</button>
+  </div>
+  <div class="status" id="status">Ready. Start your camera to begin.</div>
+ </section>
+ <section class="help">
+  <h3>How to use</h3>
+  <ol>
+   <li>Start the camera and allow browser access.</li>
+   <li>Keep your hand visible inside the frame.</li>
+   <li>Touch thumb and index finger together to draw.</li>
+   <li>Move your index finger inside the yellow box.</li>
+   <li>Release the pinch to send the digit to the model.</li>
+   <li>Hold an open palm to clear the canvas.</li>
+  </ol>
+  <p>Draw one digit at a time, slowly and clearly.</p>
+ </section>
+</div>
+<script>
+const video=document.getElementById('video'), canvas=document.getElementById('view'), ctx=canvas.getContext('2d');
+const statusEl=document.getElementById('status'), startBtn=document.getElementById('start'), stopBtn=document.getElementById('stop');
+const W=480,H=360, BX=90,BY=30,BS=300, PINCH=.055;
+let stream=null,hands=null,running=false,processing=false,previous=null,drawing=false,clearFrames=0,clearLatched=false,lastSend=0;
+function status(s){statusEl.textContent=s}
+function clearCanvas(){ctx.fillStyle='#171923';ctx.fillRect(0,0,W,H);previous=null;drawing=false;status('Canvas cleared.')}
+function line(a,b){ctx.strokeStyle='#fff';ctx.lineWidth=12;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+function fingerUp(l,tip,pip){return l[tip].y<l[pip].y}
+function drawFrame(image,lms){
+ ctx.save();ctx.translate(W,0);ctx.scale(-1,1);ctx.drawImage(image,0,0,W,H);ctx.restore();
+ ctx.strokeStyle='#ffdc00';ctx.lineWidth=2;ctx.strokeRect(BX,BY,BS,BS);
+ if(!lms)return;
+ const p=lms[8],t=lms[4],x=(1-p.x)*W,y=p.y*H;
+ const d=Math.hypot(p.x-t.x,p.y-t.y),pinch=d<PINCH;
+ const open=fingerUp(lms,8,6)&&fingerUp(lms,12,10)&&fingerUp(lms,16,14)&&fingerUp(lms,20,18);
+ if(open&&!pinch){clearFrames++;if(clearFrames>18&&!clearLatched){clearCanvas();clearLatched=true;status('Canvas cleared.')}}else{clearFrames=0;clearLatched=false}
+ ctx.fillStyle='#00e676';ctx.beginPath();ctx.arc(x,y,7,0,Math.PI*2);ctx.fill();
+ if(pinch&&x>=BX&&x<=BX+BS&&y>=BY&&y<=BY+BS){
+  const point={x,y};if(previous)line(previous,point);previous=point;drawing=true;status('Drawing… release pinch to predict.');
+ }else{
+  if(drawing){drawing=false;previous=null;sendDrawing()}
+  else previous=null;
+ }
+}
+function sendDrawing(){
+ const out=document.createElement('canvas');out.width=BS;out.height=BS;
+ out.getContext('2d').drawImage(canvas,BX,BY,BS,BS,0,0,BS,BS);
+ const image=out.toDataURL('image/png');
+ window.parent.postMessage({type:'streamlit:setComponentValue',value:{image:image,stamp:Date.now()},dataType:'json'},'*');
+ status('Digit sent to model for prediction.');
+}
+async function start(){
+ try{
+  status('Requesting camera permission…');
+  stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:20}},audio:false});
+  video.srcObject=stream;await video.play();
+  if(!window.Hands)throw new Error('MediaPipe Hands could not load. Check your internet connection or content blocker.');
+  hands=new Hands({locateFile:(file)=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands/'+file});
+  hands.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:.65,minTrackingConfidence:.65});
+  hands.onResults(results=>{
+   if(!running)return;
+   drawFrame(results.image,results.multiHandLandmarks&&results.multiHandLandmarks.length?results.multiHandLandmarks[0]:null);
+  });
+  running=true;startBtn.disabled=true;stopBtn.disabled=false;status('Camera started. Show your hand.');
+  loop();
+ }catch(e){status('Camera error: '+e.message);stop()}
+}
+async function loop(){
+ if(!running)return;
+ if(video.readyState>=2&&!processing){
+  processing=true;
+  try{await hands.send({image:video})}catch(e){status('Hand tracking error: '+e.message)}
+  processing=false;
+ }
+ if(running)requestAnimationFrame(loop);
+}
+function stop(){
+ running=false; if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+ video.srcObject=null;startBtn.disabled=false;stopBtn.disabled=true;
+ if(hands){try{hands.close()}catch(e){}hands=null}
+ status('Camera stopped.');
+}
+startBtn.addEventListener('click',start);stopBtn.addEventListener('click',stop);document.getElementById('clear').addEventListener('click',clearCanvas);
+clearCanvas();
+window.addEventListener('message',e=>{
+ if(e.data&&e.data.type==='streamlit:render'){
+  window.parent.postMessage({type:'streamlit:setFrameHeight',height:520},'*');
+ }
+});
+window.parent.postMessage({type:'streamlit:componentReady',apiVersion:1},'*');
+window.parent.postMessage({type:'streamlit:setFrameHeight',height:520},'*');
+</script>
+</body></html>
