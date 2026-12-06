@@ -10,8 +10,9 @@ from streamlit_webrtc import VideoProcessorBase, WebRtcMode, webrtc_streamer
 st.set_page_config(page_title="Air-Drawn Digit Recognition", page_icon="✍️", layout="wide")
 
 MODEL_PATH = "trained_model.pkl"
-WIDTH, HEIGHT = 640, 480
-BOX_X, BOX_Y, BOX_SIZE = 120, 55, 400
+# Lower-resolution frames reduce CPU and memory pressure on cloud hosting.
+WIDTH, HEIGHT = 480, 360
+BOX_X, BOX_Y, BOX_SIZE = 90, 30, 300
 PINCH_THRESHOLD = 0.055
 
 @st.cache_resource
@@ -22,8 +23,11 @@ class AirDrawingProcessor(VideoProcessorBase):
     def __init__(self):
         self.model = load_model()
         self.hands = mp.solutions.hands.Hands(
-            static_image_mode=False, max_num_hands=1,
-            min_detection_confidence=0.7, min_tracking_confidence=0.7,
+            static_image_mode=False,
+            max_num_hands=1,
+            model_complexity=0,
+            min_detection_confidence=0.65,
+            min_tracking_confidence=0.65,
         )
         self.mp_draw = mp.solutions.drawing_utils
         self.mp_hands = mp.solutions.hands
@@ -77,8 +81,10 @@ class AirDrawingProcessor(VideoProcessorBase):
             self.confidence = None
 
     def recv(self, frame):
+        # Ask the browser for a smaller stream too; resize defensively on receipt.
         image = frame.to_ndarray(format="bgr24")
-        image = cv2.flip(cv2.resize(image, (WIDTH, HEIGHT)), 1)
+        image = cv2.resize(image, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+        image = cv2.flip(image, 1)
         results = self.hands.process(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
 
         with self.lock:
@@ -89,7 +95,7 @@ class AirDrawingProcessor(VideoProcessorBase):
                 landmarks = hand.landmark
                 index_tip, thumb_tip = landmarks[8], landmarks[4]
                 x, y = int(index_tip.x * WIDTH), int(index_tip.y * HEIGHT)
-                cv2.circle(image, (x, y), 9, (0, 255, 0), -1)
+                cv2.circle(image, (x, y), 7, (0, 255, 0), -1)
                 pinch_distance = np.sqrt(
                     (thumb_tip.x-index_tip.x)**2 + (thumb_tip.y-index_tip.y)**2
                 )
@@ -121,7 +127,7 @@ class AirDrawingProcessor(VideoProcessorBase):
                     current_point = (x, y)
                     if self.previous_point is not None:
                         cv2.line(self.canvas, self.previous_point, current_point,
-                                 (255, 255, 255), 18, cv2.LINE_AA)
+                                 (255, 255, 255), 12, cv2.LINE_AA)
                     self.previous_point = current_point
                 else:
                     if self.drawing:
@@ -137,16 +143,16 @@ class AirDrawingProcessor(VideoProcessorBase):
             cv2.addWeighted(image, 1.0, self.canvas, 1.0, 0, image)
             cv2.rectangle(image, (BOX_X, BOX_Y), (BOX_X+BOX_SIZE, BOX_Y+BOX_SIZE),
                           (255, 220, 0), 2)
-            cv2.putText(image, "AIR-DRAWN DIGIT RECOGNITION", (105, 30),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
-            cv2.putText(image, status, (18, 455), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.55, (0, 255, 255), 2)
+            cv2.putText(image, "AIR-DRAWN DIGIT RECOGNITION", (55, 22),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1)
+            cv2.putText(image, status, (10, HEIGHT-10), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.42, (0, 255, 255), 1)
             if self.predicted_digit is not None:
                 label = f"Predicted: {self.predicted_digit}"
                 if self.confidence is not None:
-                    label += f"  |  Confidence: {self.confidence:.1f}%"
-                cv2.putText(image, label, (18, 75), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.8, (0, 80, 255), 2)
+                    label += f" | Confidence: {self.confidence:.1f}%"
+                cv2.putText(image, label, (10, 58), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.65, (0, 80, 255), 2)
         return av.VideoFrame.from_ndarray(image, format="bgr24")
 
 st.title("✍️ Air-Drawn Digit Recognition")
@@ -176,8 +182,15 @@ with left:
         mode=WebRtcMode.SENDRECV,
         rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
         video_processor_factory=AirDrawingProcessor,
-        media_stream_constraints={"video": True, "audio": False},
-        async_processing=True,
+        media_stream_constraints={
+            "video": {
+                "width": {"ideal": WIDTH},
+                "height": {"ideal": HEIGHT},
+                "frameRate": {"ideal": 15, "max": 15},
+            },
+            "audio": False,
+        },
+        async_processing=False,
     )
     st.caption("Allow camera access in your browser. Use Start to begin and Stop to end the session.")
 
