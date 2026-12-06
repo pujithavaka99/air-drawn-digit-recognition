@@ -174,6 +174,7 @@ with left:
     ctx = webrtc_streamer(
         key="air-drawn-digit-camera",
         mode=WebRtcMode.SENDRECV,
+        rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
         video_processor_factory=AirDrawingProcessor,
         media_stream_constraints={"video": True, "audio": False},
         async_processing=True,
